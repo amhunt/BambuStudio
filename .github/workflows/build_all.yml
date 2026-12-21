@@ -1,65 +1,53 @@
-name: Build all
-
+name: BambuStudio PR 13809 macOS test build
 on:
-  push:
-    branches:
-     - master
-    paths:
-     - 'deps/**'
-     - 'src/**'
-     - '**/CMakeLists.txt'
-     - 'version.inc'
-     - 'bbl/**'
-     - 'resources/**'
-     - ".github/workflows/build_*.yml"
+  workflow_dispatch:
 
-  pull_request:
-    branches:
-     - master
-    paths:
-     - 'deps/**'
-     - 'src/**'
-     - '**/CMakeLists.txt'
-     - 'version.inc'
-     - ".github/workflows/build_*.yml"
-     - 'BuildLinux.sh'
-     - 'build_win.bat'
-    
-  workflow_dispatch: # manual dispatch
-      inputs:
-        build-deps-only:
-            description: 'Only build dependencies (bypasses caching)'
-            type: boolean
-            default: false
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  build_all:
-    name: Build All
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-22.04
-          - os: ubuntu-24.04
-          - os: ubuntu-26.04
-          - os: windows-latest
-          - os: windows-11-arm
-            arch: arm64
-          - os: windows-11-arm
-            arch: arm64ec
-          - os: macos-15-intel
-            arch: x86_64
-          - os: macos-15
-            arch: arm64
-          - os: macos-26
-            arch: arm64
-    uses: ./.github/workflows/build_check_cache.yml
-    with:
-      os: ${{ matrix.os }}
-      arch: ${{ matrix.arch }}
-      build-deps-only: ${{ inputs.build-deps-only || false }}
-    secrets: inherit
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 6fdeda8278c0bdd5bbf33d310b0dc57ea9505a81
+          persist-credentials: false
+          lfs: true
+
+      - name: Verify source and build tools
+        run: |
+          test "$(git rev-parse HEAD)" = "6fdeda8278c0bdd5bbf33d310b0dc57ea9505a81"
+          test "$(uname -m)" = arm64
+          brew install automake texinfo nasm yasm x264 ninja
+          brew unlink zstd
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.31.0/cmake-3.31.0-macos-universal.tar.gz
+          echo '50d5b9f370e71c8eee87c123b7fb9272caf2bf2b372ea7c9423f10f1cd52813b  cmake.tar.gz' | shasum -a 256 -c -
+          tar -xzf cmake.tar.gz
+          echo "$RUNNER_TEMP/cmake-3.31.0-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+
+      - name: Build dependencies for Apple Silicon
+        run: |
+          cmake --version
+          CMAKE_BUILD_PARALLEL_LEVEL=2 ./BuildMac.sh -d -x -a arm64 -t 10.15
+          brew link zstd
+
+      - name: Compile and package Bambu Studio
+        run: |
+          CMAKE_BUILD_PARALLEL_LEVEL=3 ./BuildMac.sh -s -x -a arm64 -t 10.15
+          app=build/arm64/BambuStudio/BambuStudio.app
+          test -x "$app/Contents/MacOS/BambuStudio"
+          test -d "$app/Contents/Resources/profiles"
+          lipo -verify_arch arm64 "$app/Contents/MacOS/BambuStudio"
+          ditto -c -k --keepParent "$app" "BambuStudio-PR13809-macOS-arm64.zip"
+          shasum -a 256 "BambuStudio-PR13809-macOS-arm64.zip"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: BambuStudio-PR13809-macOS-arm64-6fdeda8
+          path: BambuStudio-PR13809-macOS-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
