@@ -20,7 +20,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "6fdeda8278c0bdd5bbf33d310b0dc57ea9505a81"
           test "$(uname -m)" = arm64
-          brew install automake texinfo nasm yasm x264 ninja
+          brew install automake texinfo nasm yasm x264 ninja m4
+          echo "$(brew --prefix m4)/bin" >> "$GITHUB_PATH"
+          echo "M4=$(brew --prefix m4)/bin/m4" >> "$GITHUB_ENV"
           brew unlink zstd
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.31.0/cmake-3.31.0-macos-universal.tar.gz
@@ -28,14 +30,29 @@ jobs:
           tar -xzf cmake.tar.gz
           echo "$RUNNER_TEMP/cmake-3.31.0-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
 
+      - name: Check for previously built ARM dependencies
+        id: deps
+        uses: actions/cache/restore@v5
+        with:
+          path: deps/build/arm64/BambuStudio_deps
+          key: pr-13809-mac26-7eafa3c877636ba5f2ce2011b0b9ab5cac0de831
+
       - name: Build dependencies for Apple Silicon
+        if: steps.deps.outputs.cache-hit != 'true'
         run: |
           cmake --version
-          CMAKE_BUILD_PARALLEL_LEVEL=2 ./BuildMac.sh -d -x -a arm64 -t 10.15
-          brew link zstd
+          m4 --version
+          ./BuildMac.sh -d -x -a arm64 -t 10.15 -1
+
+      - uses: actions/cache/save@v5
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: deps/build/arm64/BambuStudio_deps
+          key: pr-13809-mac26-7eafa3c877636ba5f2ce2011b0b9ab5cac0de831
 
       - name: Compile and package Bambu Studio
         run: |
+          brew link zstd
           CMAKE_BUILD_PARALLEL_LEVEL=3 ./BuildMac.sh -s -x -a arm64 -t 10.15
           app=build/arm64/BambuStudio/BambuStudio.app
           test -x "$app/Contents/MacOS/BambuStudio"
